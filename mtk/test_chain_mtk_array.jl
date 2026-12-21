@@ -98,3 +98,23 @@ end
     # The link kernel allocates one n×3 matrix. Allow another matrix for overhead.
     @test (@allocated prob.f(actual, du, u, prob.p, 0.0)) < sizeof(u)
 end
+
+@testset "Two-pass acceleration agrees with scattering each spring force" begin
+    rng = MersenneTwister(78)
+    for n in (1, 2, 7, 9, 20, 80, 320, 1280)
+        p, v = randn(rng, n, 3), randn(rng, n, 3)
+        expected = zeros(n, 3)
+        previous = zero(SVector{6, Float64})
+        for i in 1:n
+            current = SVector(p[i, 1], p[i, 2], p[i, 3], v[i, 1], v[i, 2], v[i, 3])
+            force = link_pull(current - previous)
+            expected[i, :] .-= force
+            if i > 1
+                expected[i - 1, :] .+= force
+            end
+            previous = current
+        end
+        expected[:, 3] .+= GRAVITY
+        @test acceleration(p, v) ≈ expected
+    end
+end
