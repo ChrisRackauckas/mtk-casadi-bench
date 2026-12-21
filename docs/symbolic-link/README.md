@@ -1,7 +1,8 @@
 # A symbolic link kernel for MTK
 
-`mtk/chain_mtk_link.jl` is a sketch. It writes the chain's link in symbols once, as `chain.py`
-does for CasADi, and keeps everything else of `mtk/chain_mtk_array.jl`:
+`mtk/chain_mtk_link.jl` writes one link in symbols, as CasADi's `chain.py` does.
+It shares the chain topology and block solver with `mtk/chain_mtk_array.jl`.
+Run the sketch with the following command.
 
     julia --project=mtk mtk/chain_mtk_link.jl [masses] [block|klu]
 
