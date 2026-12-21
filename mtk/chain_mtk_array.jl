@@ -34,7 +34,9 @@ end
 
 function acceleration(position, velocity)
     n = size(position, 1)
-    result = similar(position)
+    # Round only the final acceleration when two large pulls nearly cancel.
+    T = promote_type(eltype(position), eltype(velocity), typeof(MASS))
+    result = similar(position, T)
     p = SVector(position[1, 1], position[1, 2], position[1, 3])
     v = SVector(velocity[1, 1], velocity[1, 2], velocity[1, 3])
     _, unit, tension = link_geometry(p, v)
@@ -59,7 +61,7 @@ function acceleration(position, velocity)
     @inbounds @simd for i in 1:n
         result[i, 3] += GRAVITY
     end
-    return result
+    return T === eltype(position) ? result : copyto!(similar(position), result)
 end
 
 @register_array_symbolic acceleration(position::AbstractMatrix, velocity::AbstractMatrix) begin

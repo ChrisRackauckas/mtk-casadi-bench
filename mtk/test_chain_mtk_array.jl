@@ -118,3 +118,18 @@ end
         @test acceleration(p, v) ≈ expected
     end
 end
+
+@testset "Small damping survives cancellation of Float32 pulls" begin
+    p = Float32[1.5 0 0; 3 0 0]
+    v = zeros(Float32, 2, 3)
+    v[2, 1] = 1.0f-6
+    expected = (DAMPING / MASS) * v[2, 1]
+    a = acceleration(p, v)
+    @test eltype(a) === Float32
+    @test a[1, 1] ≈ expected rtol = eps(Float32)
+    prob, _ = chain_array_problem(2)
+    u = [vec(p); vec(v)]
+    F = similar(u)
+    prob.f(F, zero(u), u, prob.p, 0.0f0)
+    @test F[7] ≈ expected rtol = eps(Float32)
+end
