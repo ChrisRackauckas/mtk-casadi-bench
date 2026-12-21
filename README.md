@@ -54,8 +54,9 @@ writes the chain as a DAE and solves it with `DNordsieckBDF`:
 
     julia --project=mtk mtk/chain_mtk_array.jl [masses] [block|klu]
 
-MTK gets two array equations; the acceleration is a registered Julia function that walks the
-links once, and MTK does not see inside it. Each link's Jacobian comes from ForwardDiff and is
+MTK fuses the derivative terms of both array equations into the residual output with
+`fuse_broadcasts = true`. The registered Julia acceleration function walks the links once
+and still allocates its result. Each link's Jacobian comes from ForwardDiff and is
 added into a nearest-neighbour pattern built from the chain topology. The tests in
 `mtk/test_chain_mtk_array.jl` check the kernel against the same force balance written as
 symbolic broadcasts over shifted slices, kept as array equations by `complete`. MTK generates no

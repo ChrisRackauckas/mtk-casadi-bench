@@ -159,7 +159,9 @@ function chain_array_problem(n; system = chain_kernel_system)
     sys = system(n)
     nodes = [k + (field - 1) * n for field in 1:6, k in 1:n]
     proto, jac = chain_pattern(nodes)
-    residual = DAEFunction{true}(sys)
+    # Fuse the derivative terms into the two output views. The registered link
+    # kernel still evaluates once and the symbolic reference uses its usual lowering.
+    residual = DAEFunction{true}(sys; fuse_broadcasts = system === chain_kernel_system)
     jac_u = (J, du, u, p, t) -> jac(J, du, u, p, 0.0, t)
     jac_du = (J, du, u, p, t) -> derivative_jacobian!(J, jac.diagonal)
     f = DAEFunction{true}(residual.f; jac, jac_u, jac_du, jac_prototype = proto, sys, observed = residual.observed)

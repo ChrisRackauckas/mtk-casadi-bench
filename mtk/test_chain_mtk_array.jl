@@ -83,3 +83,18 @@ end
     @test SciMLBase.successful_retcode(klu)
     @test block.u[end] ≈ klu.u[end] rtol = 1.0e-5
 end
+
+@testset "Generated residual fuses the derivative terms" begin
+    n = 320
+    prob, _ = chain_array_problem(n)
+    rng = MersenneTwister(32)
+    u = prob.u0 + randn(rng, 6n) / 10
+    du = randn(rng, 6n)
+    expected, actual = similar(u), similar(u)
+    original = DAEFunction{true}(prob.f.sys; fuse_broadcasts = false)
+    original(expected, du, u, prob.p, 0.0)
+    prob.f(actual, du, u, prob.p, 0.0)
+    @test actual == expected
+    # The link kernel allocates one n×3 matrix. Allow another matrix for overhead.
+    @test (@allocated prob.f(actual, du, u, prob.p, 0.0)) < sizeof(u)
+end
