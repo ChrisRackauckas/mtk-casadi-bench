@@ -19,7 +19,7 @@ include(joinpath(@__DIR__, "..", "common", "block_lu.jl"))
 
 const REST, STIFFNESS, DAMPING, MASS = 1.0, 1e4, 50.0, 0.1
 const GRAVITY = -9.81
-const DURATION, REPEATS = 5.0, 20
+const DURATION, REPEATS = 5.0, parse(Int, get(ENV, "REPEATS", "20"))
 const TOLERANCE = parse(Float64, get(ENV, "TOL", "1e-6"))
 
 """The chain as a System: states x, y, z and vx, vy, vz of points 1..n; point 0 is the anchor."""

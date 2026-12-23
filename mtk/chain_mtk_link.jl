@@ -56,7 +56,7 @@ function link_acceleration(position, velocity)
 end
 
 @register_array_symbolic link_acceleration(position::AbstractMatrix, velocity::AbstractMatrix) begin
-    size = size(position)
+    size = matrix_size(position)
     eltype = promote_type(eltype(position), eltype(velocity))
     ndims = 2
 end

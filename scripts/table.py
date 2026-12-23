@@ -385,4 +385,5 @@ def main():
     print("wrote " + " and ".join(map(str, written)))
 
 
-main()
+if __name__ == "__main__":
+    main()

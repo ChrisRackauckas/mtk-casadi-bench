@@ -18,6 +18,7 @@ using StaticArrays: SVector
 using ModelingToolkit, OrdinaryDiffEqBDF, KLU
 using ModelingToolkit: t_nounits as t, D_nounits as D
 using ModelingToolkit.Symbolics: @register_array_symbolic
+using ModelingToolkit.Symbolics.SymbolicUtils: Unknown
 include(joinpath(@__DIR__, "..", "common", "block_lu.jl"))
 
 const REST, STIFFNESS, DAMPING, MASS = 1.0, 1.0e4, 50.0, 0.1
@@ -64,8 +65,13 @@ function acceleration(position, velocity)
     return T === eltype(position) ? result : copyto!(similar(position), result)
 end
 
+"""The size of a matrix, symbolic or not; an error if its shape is not known, which the code made
+by @register_array_symbolic allows for."""
+matrix_size(x) = size(x)::NTuple{2, Int}
+matrix_size(::Unknown) = throw(ArgumentError("the size of the matrix must be known"))
+
 @register_array_symbolic acceleration(position::AbstractMatrix, velocity::AbstractMatrix) begin
-    size = size(position)
+    size = matrix_size(position)
     eltype = promote_type(eltype(position), eltype(velocity))
     ndims = 2
 end
@@ -199,6 +205,11 @@ function benchmark(n, backend; tol = 1.0e-6, repeats = 20)
     SciMLBase.successful_retcode(sol) || error("flight failed at t = $(sol.t[end]): $(sol.retcode)")
     flight = minimum(@elapsed(fly(prob, alg; tol)) for _ in 1:repeats)
     tip = sol.u[end][nodes[1:3, end]]
+    if haskey(ENV, "STATE_FILE")  # the positions of all masses at t = 5 s, one line each (work precision)
+        open(ENV["STATE_FILE"], "w") do io
+            foreach(k -> println(io, join(sol.u[end][nodes[1:3, k]], " ")), axes(nodes, 2))
+        end
+    end
     residual = similar(prob.u0)
     f = prob.f
     f(residual, prob.du0, prob.u0, prob.p, 0.0)
@@ -223,5 +234,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
     n = isempty(ARGS) ? 20 : parse(Int, ARGS[1])
     backend = length(ARGS) < 2 ? "block" : ARGS[2]
     tol = parse(Float64, get(ENV, "TOL", "1e-6"))
-    benchmark(n, backend; tol)
+    repeats = parse(Int, get(ENV, "REPEATS", "20"))
+    benchmark(n, backend; tol, repeats)
 end

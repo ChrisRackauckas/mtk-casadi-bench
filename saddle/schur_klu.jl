@@ -91,10 +91,11 @@ function factor!(F::SchurFactors, W::SparseMatrixCSC)
     @inbounds for e in eachindex(F.rslots)
         F.rvalues[e] = values[F.rslots[e]]
     end
-    if F.factors === nothing
+    factors = F.factors
+    if factors === nothing
         F.factors = klu(F.schur)
     else
-        klu!(F.factors, F.schur)  # the symbolic analysis of the first factorization is kept
+        klu!(factors, F.schur)  # the symbolic analysis of the first factorization is kept
     end
     return F
 end
@@ -111,7 +112,7 @@ function solve_factored!(x, F::SchurFactors, b)
         end
         rhs[i] = sum
     end
-    ldiv!(F.factors, rhs)
+    ldiv!(something(F.factors), rhs)  # set by factor!
     @inbounds for i in 1:n
         x[n + i] = rhs[i]
         x[i] = (b[i] - F.q[i] * rhs[i]) / F.p[i]
@@ -119,10 +120,11 @@ function solve_factored!(x, F::SchurFactors, b)
     return x
 end
 
-LinearSolve.init_cacheval(::SchurKLU, A::SparseMatrixCSC, b, u, Pl, Pr, maxiters::Int, abstol,
-                          reltol, verbose::Union{Bool, LinearVerbosity},
-                          assumptions::OperatorAssumptions) = SchurFactors(A)
+LinearSolve.init_cacheval(::SchurKLU, A::SparseMatrixCSC, _b, _u, _Pl, _Pr, _maxiters::Int, _abstol,
+                          _reltol, _verbose::Union{Bool, LinearVerbosity},
+                          _assumptions::OperatorAssumptions) = SchurFactors(A)
 
+# jetls: disable-next=binding/unused/argument
 function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::SchurKLU; kwargs...)
     if cache.isfresh  # a new matrix: factor it once, then solve with the factors until the next
         factor!(cache.cacheval, cache.A)

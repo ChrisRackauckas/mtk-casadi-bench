@@ -23,9 +23,10 @@
 #             at g = 4) and their tension small (about 0.5 N).
 #   example:  0.01 m for every spring, as the current examples/saddle_form.jl. The springs start
 #             180 to 430 times longer than their rest length (g = 3 to 5), so they are stiff
-#             (2400 N/m) and pull with up to about 10 kN. SymbolicAWEModels.jl divides the unit
-#             stiffness by the current length instead of the rest length, so with these rest
-#             lengths it flies a different, much softer model; for the prestretch the two nearly agree.
+#             (2400 N/m) and pull with up to about 10 kN. Before its PR #557, SymbolicAWEModels.jl
+#             divided the unit stiffness by the current length instead of the rest length, so with
+#             these rest lengths it flew a different, much softer model; for the prestretch the two
+#             nearly agree.
 
 using StaticArrays
 

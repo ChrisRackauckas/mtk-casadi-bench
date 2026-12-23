@@ -39,8 +39,8 @@ equations' derivatives nor the Jacobian here, so these are not comparable with t
 Environment: N, GRID (grid sizes of the saddle variants, default "4 10 20 40"), ROUNDS, CORE
 (default 2), COMPILE_TIMEOUT (seconds, default 30: a run is stopped if it has not finished its
 build and first solve by then, counted from its start, so with Julia's start-up and package
-loading), TIMEOUT (seconds, default 3600, for the whole run), TOL (default 1e-6, passed to the MTK, casadi_jl,
-julia_kernel_<solver> and saddle variants only), VARIANTS (default the six above, space
+loading), TIMEOUT (seconds, default 3600, for the whole run), TOL (default 1e-6, the absolute and relative
+tolerance of every variant; casadi and julia_kernel[_block] get it through their timed copies), VARIANTS (default the six above, space
 separated), JULIA_OBJCACHE (set it to 0 to turn Julia 1.14's on-disk cache of compiled code off;
 by default it is on, cold in round 1 and warm after, as casadi's kernel cache), JULIA_CHANNEL
 (juliaup channel of the Julia variants, default 1.14+opt) and CASADI_JL_CHANNEL (that of the
@@ -92,18 +92,27 @@ def timed_copies():
     directory = OUT / "timed"
     directory.mkdir(parents=True, exist_ok=True)
     py = (MWE / "chain.py").read_text()
+    # the tolerance from TOL and the number of timed flights from REPEATS (default 1e-6 and 20, as
+    # in the vendored file), for the work-precision sweep
+    py = replace_once(py, "DURATION, TOLERANCE, REPEATS = 5.0, 1e-6, 20",
+                      'import os\nDURATION, TOLERANCE, REPEATS = 5.0, float(os.environ.get("TOL", "1e-6")), '
+                      'int(os.environ.get("REPEATS", "20"))')
     py = replace_once(py, "simulator = Simulator(chain(N), DURATION, TOLERANCE, TOLERANCE)",
                       "_b = timeit.default_timer()\n"
                       "simulator = Simulator(chain(N), DURATION, TOLERANCE, TOLERANCE)\n"
                       "_b = timeit.default_timer() - _b")
     py = replace_once(py, "tip = fly()[3 * N - 3:3 * N]",
                       "_f = timeit.default_timer()\n"
-                      "tip = fly()[3 * N - 3:3 * N]\n"
+                      "_state = fly()\n"
+                      "tip = _state[3 * N - 3:3 * N]\n"
                       "_f = timeit.default_timer() - _f\n"
-                      'print(f"build {_b:.3f} s, first solve {_f:.3f} s", flush=True)')
+                      'print(f"build {_b:.3f} s, first solve {_f:.3f} s", flush=True)\n'
+                      "if os.environ.get('STATE_FILE'):  # all positions at t = 5 s (work precision)\n"
+                      "    np.savetxt(os.environ['STATE_FILE'], _state[:3 * N].reshape(N, 3), '%.17g')")
     jl = (MWE / "chain.jl").read_text()
     jl = replace_once(jl, "solver = Solver(chain, 1e-6, 1e-6)",
-                      "build_seconds = time()\nsolver = Solver(chain, 1e-6, 1e-6)\n"
+                      "build_seconds = time()\nTOLERANCE = parse(Float64, get(ENV, \"TOL\", \"1e-6\"))\n"
+                      "solver = Solver(chain, TOLERANCE, TOLERANCE)\n"
                       "build_seconds = time() - build_seconds")
     jl = replace_once(jl, "tip = fly(solver, x, 5.0)[3chain.n-2:3chain.n]",
                       "first_seconds = time()\n"
@@ -264,9 +273,7 @@ def run(variant, n, rnd, timed, stopped):
             objcache.mkdir(parents=True, exist_ok=True)
         env["JULIA_OBJCACHE_PATH"] = str(objcache)
         cache = "warm" if any(f.is_file() for f in objcache.rglob("*")) else "cold"
-    if (variant.startswith(("mtk", "casadi_jl")) or
-            variant in JULIA_KERNEL_ODE + SADDLE):
-        env["TOL"] = os.environ.get("TOL", "1e-6")
+    env["TOL"] = os.environ.get("TOL", "1e-6")
     row = dict.fromkeys(FIELDS, "")
     row.update(round=rnd, n=n, variant=variant, cache=cache, load1=os.getloadavg()[0])
     if variant.startswith("saddle_yaml_") and not saddle_yaml(n).exists():

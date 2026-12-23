@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# saddle/saddle_from_yaml_mtk.jl against SymbolicAWEModels.jl (saddle/sam_saddle_bench.jl), with
+# empty caches, as in docs/saddle-yaml-vs-sam/ (section "The array version of MTK").
+#
+#   bin/bench_vs_sam [--help]
+#
+# For each round and grid size, one new process of each: first SymbolicAWEModels.jl, then the MTK
+# script. Julia's code cache is off (JULIA_OBJCACHE=0), and SymbolicAWEModels.jl gets a fresh copy
+# of its data directory each time, so it has no model cache. Both fly the saddle_gridsize<g>.yaml
+# files (SymbolicAWEModels.jl's from its data/saddle_form/, the MTK script's from saddle/data/) with
+# prestretch set as below, FBDF and the settings of settings.yaml.
+#
+# The logs of all runs, results.csv (one row per run) and summary.md (the means over the rounds)
+# go to output/vs_sam/<timestamp>/; the summary is also printed.
+#
+# Settings are passed as environment variables:
+#   SAM            the SymbolicAWEModels.jl checkout, instantiated for JULIA_CHANNEL
+#                  (default ../SymbolicAWEModels)
+#   GRID           grid sizes (default "3 4 5", the only mesh files there are)
+#   ROUNDS         default 3
+#   PRESTRETCH     true (default) or false: the prestretch of the mesh files
+#   BACKEND        the backend of SymbolicAWEModels.jl: monolith (default) or kernel
+#   JULIA_CHANNEL  juliaup channel for both (default 1.14+opt)
+# for example
+#   ROUNDS=1 GRID=4 bin/bench_vs_sam
+#   BACKEND=kernel bin/bench_vs_sam
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+case "${1:-}" in
+    -h|--help) sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed -e '/^set -/d' -e 's/^# \{0,1\}//'; exit 0 ;;
+    "") ;;
+    *) echo "usage: bin/bench_vs_sam [--help]" >&2; exit 2 ;;
+esac
+
+SAM=$(cd "${SAM:-$root/../SymbolicAWEModels}" && pwd)
+GRID=${GRID:-3 4 5}
+ROUNDS=${ROUNDS:-3}
+PRESTRETCH=${PRESTRETCH:-true}
+JULIA_CHANNEL=${JULIA_CHANNEL:-1.14+opt}
+export BACKEND=${BACKEND:-monolith}
+[[ $BACKEND == monolith || $BACKEND == kernel ]] || { echo "BACKEND must be monolith or kernel" >&2; exit 2; }
+[[ $PRESTRETCH == true || $PRESTRETCH == false ]] || { echo "PRESTRETCH must be true or false" >&2; exit 2; }
+[[ -f $SAM/data/saddle_form/system.yaml ]] || { echo "$SAM has no data/saddle_form/system.yaml" >&2; exit 2; }
+export JULIA_OBJCACHE=0
+
+out=output/vs_sam/$(date +%Y%m%d-%H%M%S)
+mkdir -p "$out/sam" "$out/yaml"
+# the mesh files with the chosen prestretch, and the settings of each side
+cp "$SAM"/data/saddle_form/{system,settings}.yaml "$out/sam/"
+cp saddle/data/{system,settings}.yaml "$out/yaml/"
+for g in $GRID; do
+    for side in sam yaml; do
+        src=$([[ $side == sam ]] && echo "$SAM/data/saddle_form" || echo saddle/data)/saddle_gridsize$g.yaml
+        [[ -f $src ]] || { echo "no $src" >&2; exit 2; }
+        sed -E "s/^(  prestretch:) (true|false)/\1 $PRESTRETCH/" "$src" > "$out/$side/saddle_gridsize$g.yaml"
+    done
+done
+
+julia_version=$(julia "+$JULIA_CHANNEL" --startup-file=no -e 'print(VERSION)')
+sam_commit=$(git -C "$SAM" rev-parse --short HEAD)
+workload=$(grep -s precompile_workload "$SAM/LocalPreferences.toml" || echo "precompile_workload not set")
+{
+    echo "Julia $julia_version ($JULIA_CHANNEL), JULIA_OBJCACHE=0, prestretch: $PRESTRETCH"
+    echo "SymbolicAWEModels.jl $sam_commit ($SAM), $workload, backend: $BACKEND"
+    echo "mtk-casadi-bench $(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo ', with local changes')"
+} | tee "$out/setup.txt"
+
+now() { date +%s.%N; }
+csv=$out/results.csv
+echo "round,g,tool,build_s,first_s,flight_ms,steps,rejected,wall_s" > "$csv"
+for r in $(seq 1 "$ROUNDS"); do
+    for g in $GRID; do
+        log=$out/r${r}_sam_g$g.txt
+        data=$(mktemp -d)
+        cp "$out"/sam/{system,settings}.yaml "$out/sam/saddle_gridsize$g.yaml" "$data/"
+        start=$(now)
+        julia "+$JULIA_CHANNEL" --project="$SAM" saddle/sam_saddle_bench.jl "$data" "$g" > "$log" 2>&1 ||
+            { echo "SymbolicAWEModels.jl failed, see $log" >&2; exit 1; }
+        wall=$(echo "$(now) - $start" | bc)
+        rm -rf "$data"
+        line=$(grep "^g = $g:" "$log")
+        build=$(sed -E 's/.*first build ([0-9.]+) s.*/\1/' <<< "$line")
+        first=$(sed -E 's/.*first flight ([0-9.]+) s.*/\1/' <<< "$line")
+        flight=$(sed -E 's/.*flight \(best of 5\) ([0-9.]+) ms.*/\1/' <<< "$line")
+        steps=$(sed -E 's/.* ([0-9]+) steps, ([0-9]+) rejected.*/\1,\2/' <<< "$line")
+        echo "$r,$g,sam,$build,$first,$flight,$steps,$wall" >> "$csv"
+        echo "round $r, g = $g, SymbolicAWEModels.jl: build $build s, first flight $first s, flight $flight ms, wall $(printf %.1f "$wall") s"
+
+        log=$out/r${r}_mtk_g$g.txt
+        start=$(now)
+        julia "+$JULIA_CHANNEL" --project=saddle saddle/saddle_from_yaml_mtk.jl "$out/yaml/saddle_gridsize$g.yaml" fbdf \
+            > "$log" 2>&1 || { echo "saddle_from_yaml_mtk.jl failed, see $log" >&2; exit 1; }
+        wall=$(echo "$(now) - $start" | bc)
+        build=$(sed -nE 's/^build ([0-9.]+) s, first solve.*/\1/p' "$log")
+        first=$(sed -nE 's/^build .*first solve ([0-9.]+) s/\1/p' "$log")
+        step=$(sed -nE 's/^([0-9.]+) us per step/\1/p' "$log")
+        steps=$(sed -nE 's/.*: ([0-9]+) steps, ([0-9]+) rejected/\1,\2/p' "$log")
+        flight=$(printf %.3f "$(echo "scale=4; $step * ${steps%,*} / 1000" | bc)")
+        echo "$r,$g,mtk,$build,$first,$flight,$steps,$wall" >> "$csv"
+        echo "round $r, g = $g, saddle_from_yaml_mtk.jl: build $build s, first flight $first s, flight $flight ms, wall $(printf %.1f "$wall") s"
+    done
+done
+
+# the means over the rounds
+awk -F, 'NR > 1 {
+        k = $2 SUBSEP $3; n[k]++
+        b[k] += $4; f[k] += $5; fl[k] += $6; w[k] += $9; st[k] = $7 " (" $8 " rejected)"
+        if (!($2 in seen)) { seen[$2] = 1; order[++ng] = $2 }
+    }
+    END {
+        print "Means over the rounds; build and first flight [s] with empty caches, flight of the whole run [ms]."
+        print ""
+        print "| g | build + first, SAM | build + first, MTK | wall, SAM | wall, MTK | flight, SAM | flight, MTK | ratio | steps, SAM | steps, MTK |"
+        print "|---:|---:|---:|---:|---:|---:|---:|---:|---|---|"
+        for (i = 1; i <= ng; i++) {
+            g = order[i]; s = g SUBSEP "sam"; m = g SUBSEP "mtk"
+            printf "| %s | %.2f + %.2f | %.2f + %.2f | %.1f | %.1f | %.3f | %.3f | %.1f | %s | %s |\n",
+                g, b[s] / n[s], f[s] / n[s], b[m] / n[m], f[m] / n[m], w[s] / n[s], w[m] / n[m],
+                fl[s] / n[s], fl[m] / n[m], (fl[s] / n[s]) / (fl[m] / n[m]), st[s], st[m]
+        }
+    }' "$csv" | tee "$out/summary.md"
+echo "logs, results.csv and summary.md in $out"

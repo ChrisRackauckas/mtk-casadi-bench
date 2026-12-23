@@ -16,7 +16,7 @@ using ForwardDiff, LinearAlgebra, SparseArrays, StaticArrays
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF, LinearSolve, KLU
 include(joinpath(@__DIR__, "..", "common", "block_lu.jl"))
 
-const DURATION, REPEATS = 5.0, 20
+const DURATION, REPEATS = 5.0, parse(Int, get(ENV, "REPEATS", "20"))
 const TOLERANCE = parse(Float64, get(ENV, "TOL", "1e-6"))
 
 """The chain: `n` links of rest length [m], stiffness [N/m] and damping [Ns/m] between point
@@ -157,6 +157,11 @@ println("build ", round(build_seconds; digits = 2), " s, first solve ", round(fi
 flush(stdout)
 steps, rejected = sol.stats.naccept, sol.stats.nreject
 tip = sol.u[end][3n-2:3n]
+if haskey(ENV, "STATE_FILE")  # the positions of all masses at t = 5 s, one line each (work precision)
+    open(ENV["STATE_FILE"], "w") do io
+        foreach(k -> println(io, join(sol.u[end][3k-2:3k], " ")), 1:n)
+    end
+end
 seconds = minimum(@elapsed(fly()) for _ in 1:REPEATS)
 
 println("$n masses ($solver_name): $steps steps, $rejected rejected")

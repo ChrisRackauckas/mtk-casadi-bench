@@ -199,6 +199,11 @@ MTK generates and compiles new code for the new model.
 
 ### What it shows
 
+The flight times above are at the same tolerance (1e-6), not at the same accuracy. At that
+tolerance the PR's Rodas5P is 8–21 times more accurate than FBDF from N = 80 on, so the
+comparisons below between Rodas5P and FBDF or `DNordsieckBDF` favour the latter. At the same
+accuracy CasADi's lead or deficit is different; see [Work-precision](#work-precision).
+
 - **The array kernel in an MTK wrapper is the fastest at N = 1280 and 2560.** With `DNordsieckBDF`
   and the block LU it flies in 0.260 s at N = 1280, against 0.271 s for the Julia kernel with FBDF
   and 0.457 s for the PR's CasADi, and in 0.490 s at N = 2560, against 0.554 and 0.833 s (one
@@ -253,6 +258,71 @@ MTK generates and compiles new code for the new model.
   [docs/julia-1.14/](docs/julia-1.14/table.md).
 - **Missing numbers:** MTK with the generated Jacobian has no steady-state numbers at N = 1280 and
   above, because those runs timed out while compiling.
+
+### Work-precision
+
+The tolerance is not the accuracy: at the same tolerance, solvers of different order and step
+control reach different errors. So each variant was flown at the tolerances 1e-2 to 1e-9 (in steps
+of about half a decade; at N = 80 also 3e-10 and 1e-10), and its flight time plotted against the
+error it reached:
+
+![Work-precision: flight time against the largest position error at t = 5 s, N = 20 to 2560](docs/work-precision/work_precision.png)
+
+The error is the largest difference of any position coordinate of any mass at t = 5 s from a
+reference: Rodas5P from OrdinaryDiffEq with the Julia kernel at tolerance 1e-12 (it agrees with
+FBDF at 1e-11 to about 4e-9 m at the tip at N = 20). Not the tip alone: a wave along the chain
+travels about 1580 masses in 5 s (1 m × √(k/m) = 316 m/s), so from N = 320 on the tip is still in
+free fall at t = 5 s, which every solver gets nearly exact. Four variants were flown, those of the
+main plot without `julia_kernel_block` (the same Rodas5P and steps as `casadi`) and
+`mtk_fbdf_fd_block` (the same FBDF and steps as `julia_kernel_fbdf_block`). Each flight time is
+steps × time per step, the fastest of 3 flights after the first (20 in the main sweep), one run
+per point, on Julia 1.14.0-rc1 (CasADi from Julia on 1.13.5).
+
+Largest position error at tolerance 1e-6, and flight time [s] at the same error, interpolated
+log-log between the two runs around it (all of it in
+[docs/work-precision/](docs/work-precision/work_precision.md)):
+
+| N | error at tol 1e-6: CasADi / Julia kernel, FBDF / Array kernel, DNordsieckBDF [m] | error | CasADi | Julia kernel, FBDF, block LU | CasADi from Julia, FBDF, block LU | Array kernel, DNordsieckBDF, block LU |
+|---:|---|---:|---:|---:|---:|---:|
+| 20 | 5.6e-5 / 5.7e-5 / 6.2e-4 | 1e-3 | 0.0068 | 0.0039 | 0.0039 | 0.0048 |
+| | | 1e-6 | 0.0258 | 0.0084 | 0.0097 | 0.0093 |
+| 80 | 1.7e-4 / 1.4e-3 / 2.5e-3 | 1e-3 | 0.0288 | 0.0173 | 0.0184 | 0.0261 |
+| | | 1e-6 | 0.122 | 0.0716 | 0.078 | 0.0761 |
+| 320 | 1.3e-5 / 1.2e-4 / 1.2e-4 | 1e-3 | 0.0458 | 0.0385 | 0.0401 | 0.0675 |
+| | | 1e-6 | 0.223 | 0.181 | 0.200 | 0.135 |
+| 1280 | 7.7e-6 / 1.6e-4 / 9.8e-5 | 1e-3 | 0.190 | 0.181 | 0.193 | 0.213 |
+| | | 1e-6 | 0.766 | 0.831 | 0.904 | 0.542 |
+| 2560 | 1.1e-5 / 1.9e-4 / 2.1e-4 | 1e-3 | 0.387 | 0.369 | 0.400 | 0.437 |
+| | | 1e-4 | 0.537 | 0.861 | 0.702 | 0.548 |
+| | | 1e-6 | 1.56 | 1.87 | 1.85 | 1.19 |
+
+- **At tolerance 1e-6 the PR's Rodas5P is the most accurate.** From N = 80 on its error is 8–21
+  times smaller than FBDF's (7.7e-6 against 1.6e-4 m at N = 1280); at N = 20 they are equal. The
+  main tables compare the variants at that tolerance, which favours FBDF and `DNordsieckBDF`.
+- **For the small chains, FBDF stays faster at the same error.** At N = 20 the Julia kernel with
+  FBDF is 1.7–3.1 times faster than the PR's CasADi for errors of 1e-3 to 1e-6, at N = 80 1.7–1.9
+  times.
+- **From N = 320 on, the difference mostly goes away.** At an error of 1e-3 the PR's CasADi and
+  the FBDF variants are within 20 % of each other (0.387 against 0.369 s at N = 2560). At N = 1280
+  and 2560 CasADi is the fastest at the loosest errors (1e-2) and, at N = 2560, between 1e-4 and
+  1e-6 faster than FBDF by 1.2–1.6 times. The main table's 1.5 times in favour of FBDF at N = 2560
+  is the difference in accuracy, not in speed.
+- **`DNordsieckBDF` gains most at tight errors.** Its error at tolerance 1e-6 is like FBDF's from
+  N = 320 on (10 times larger than FBDF's at N = 20), but its cost grows least as the error
+  shrinks: at an error of 1e-6 it is the fastest from N = 320 on, 1.3–1.65 times faster than the
+  PR's CasADi (1.19 against 1.56 s at N = 2560).
+- **The points are noisy at loose tolerances.** There the step counts do not fall steadily as
+  the tolerance grows (rejected steps, and the starting step of 1e-4 s), so a looser tolerance
+  can take longer; the curves are not monotonic above an error of about 1e-3. Each point is one
+  run; the spread of the main sweep's rounds (2–4 %) applies to the time per step, not to this.
+
+To run it (about 35 minutes; the positions of each run go to `output/work-precision/states/`):
+
+```bash
+.venv/bin/python scripts/work_precision.py run    # N = 20 80 320 1280 2560, tolerances 1e-2 to 1e-9
+N=80 TOLS="3e-10 1e-10" .venv/bin/python scripts/work_precision.py run   # the tightest at N = 80
+.venv/bin/python scripts/work_precision.py plot   # output/work-precision/work_precision.png, .md, errors.csv
+```
 
 ### LinearSolve workaround
 
@@ -443,81 +513,6 @@ N = 2560 is one round on Julia 1.14.0-beta2, code cache off.
 - **No longer self-contained:** it needs OrdinaryDiffEqBDF and LinearSolve, and the block LU of
   `common/`. The script is 125 lines, against 192 for `chain.jl` with its own Rodas5P.
 
-### Multithreading
-
-`julia_kernel_threaded/chain_julia_kernel_threaded.jl` is `julia_kernel/chain_julia_kernel.jl`
-with two parts of a step spread over threads:
-
-- **The right-hand side,** switched on by `THREADED_RHS=1`: two Polyester `@batch` loops
-  (`minbatch = 32`), the first writing each link's pull into a buffer, the second setting each
-  point's rates from its own two links (gravity − pull_i + pull_i+1), so no two threads write the
-  same entry.
-- **The block LU,** with the solvers `fbdf_pblock` and `rodas5p_pblock`:
-  `common/parallel_block_lu.jl` cuts the chain into P segments (one per thread) at P − 1 separator
-  nodes, as in the SPIKE algorithm. Each segment couples only to the separators at its two ends,
-  so the segments are factored, and later solved, at the same time. The separators then form a
-  block tridiagonal system of P − 1 nodes (their Schur complement), solved serially, and each
-  segment's solution is corrected for its separators' values, again in parallel. Each segment
-  also computes its two spikes (the columns of its inverse times its couplings to the
-  separators), so this does about twice the arithmetic of the serial block LU. It agrees with
-  `A \ b` to 4e-16 for N = 1 to 101 and P = 1 to 7.
-
-The Jacobian and the integrator's own vector operations stay serial: FBDF has no option to
-thread them. Adding Polyester to `julia_kernel/` would move SciMLBase, NonlinearSolve and a few
-other packages to newer versions, so the script has its own environment
-(`julia_kernel_threaded/`); the serial and threaded runs below all use it, which is why the
-serial numbers differ from the table above. AMD Ryzen 7 7840U (a laptop), the serial runs pinned
-to one core, the threaded runs to four physical cores.
-
-The block LU on its own (a block tridiagonal matrix of the chain's shape, best of 30, µs):
-
-| N | factor, serial | factor, 4 threads | solve, serial | solve, 4 threads |
-|---:|---:|---:|---:|---:|
-| 320 | 59.2 | 32.5 | 4.0 | 2.7 |
-| 1280 | 232 | 131 | 16.5 | 7.8 |
-| 2560 | 466 | 261 | 33.7 | 15.2 |
-
-A flight with FBDF, three rounds, interleaved (median of the three; spread under 5 %):
-
-| N | right-hand side | block LU | right-hand side [µs] | steps | µs per step | flight time [s] |
-|---:|---|---|---:|---:|---:|---:|
-| 320 | serial | serial | 3.2 | 1219 | 55.3 | 0.0674 |
-| 320 | 4 threads | serial | 1.7 | 1219 | 56.4 | 0.0688 |
-| 320 | 4 threads | 4 threads | 1.7 | 1219 | 56.0 | 0.0683 |
-| 1280 | serial | serial | 12.7 | 1345 | 235 | 0.316 |
-| 1280 | 4 threads | serial | 5.9 | 1361 | 227 | 0.309 |
-| 1280 | 4 threads | 4 threads | 6.0 | 1342 | 212 | 0.284 |
-| 2560 | serial | serial | 25.0 | 1309 | 498 | 0.652 |
-| 2560 | 4 threads | serial | 11.5 | 1353 | 466 | 0.631 |
-| 2560 | 4 threads | 4 threads | 11.5 | 1353 | 403 | 0.545 |
-
-Where the time of one flight goes (one flight each, with timers around each part, so the totals
-are a little higher; ms):
-
-| N | threads | right-hand side | Jacobian | factor | solve | rest | flight |
-|---:|---|---:|---:|---:|---:|---:|---:|
-| 1280 | serial | 65 | 8 | 12 | 87 | 151 | 323 |
-| 1280 | 4, both | 42 | 6 | 8 | 44 | 198 | 299 |
-| 2560 | serial | 133 | 14 | 27 | 176 | 325 | 674 |
-| 2560 | 4, both | 63 | 13 | 16 | 78 | 389 | 559 |
-
-- **The parts on threads get 1.8–2.2 times faster on 4 threads** (the right-hand side 2.1–2.2,
-  the factorization 1.8, the solve 2.1–2.2), not 4: the segments' spikes double the work of the
-  block LU, and the right-hand side is short (6–12 µs a call) next to the cost of waking the
-  threads.
-- **A flight is 10 % faster at N = 1280 and 16 % at N = 2560, and not faster at N = 320.** The
-  right-hand side alone gives 2–3 %; the parallel block LU adds the rest.
-- **The integrator's own work is now the largest part, and it grows with threads** (151 → 198 ms
-  at N = 1280, 325 → 389 ms at N = 2560). It is serial, and FBDF cannot be told to thread it.
-  Why it grows was not measured; likely causes are the vectors moving between the cores' caches,
-  and a lower clock with four cores busy on a laptop CPU.
-- **The step count changes** (1345 → 1361 → 1342 at N = 1280, 1309 → 1353 at N = 2560): the sums
-  are taken in a different order, and the rounding changes the step size control. At N = 320 the
-  steps are the same and the tip agrees to 1e-7.
-- **Not used in the comparison:** the other variants (CasADi, MTK, the PR's kernel) run on one
-  thread. The parallel block LU would work the same with MTK or CasADi's right-hand side, through
-  LinearSolve, but those environments do not have Polyester.
-
 ### Where MTK's compile time goes
 
 The first calls of MTK's generated right-hand side and Jacobian were timed on their own, each N in
@@ -642,8 +637,8 @@ for the chain, and the block LU does not apply, so all variants use KLU.
 
 - `prestretch` (the default): l0 = 0.98 times each spring's length at the start, a 2 % pre-stretch,
   as in the first version of `saddle_form.jl` (August 2025). With rest lengths close to the
-  springs' lengths, our spring law (stiffness 24 N / l0) and that of SymbolicAWEModels.jl
-  (24 N / len, with len the current length) nearly agree: at g = 4, SymbolicAWEModels.jl (FBDF,
+  springs' lengths, our spring law (stiffness 24 N / l0) and that of SymbolicAWEModels.jl before
+  its PR #557 (24 N / len, with len the current length) nearly agree: at g = 4, SymbolicAWEModels.jl (FBDF,
   1e-6) gives a maximum and mean displacement of 0.1955 and 0.0732 m, ours 0.1956 and 0.0732 m,
   and the probe node agrees to 1.2e-4 m.
 - `example`: l0 = 0.01 m for every spring, as the current `examples/saddle_form.jl`. The springs
@@ -662,28 +657,36 @@ for the chain, and the block LU does not apply, so all variants use KLU.
 | MTK | `saddle/saddle_mtk.jl`: `mtkcompile`, no generated Jacobian: sparse finite differences on MTK's pattern, as `mtk_fbdf_fd` |
 | MTK, DAE | the same system as MTK's `DAEProblem` (residual du - f(u)), solved with `DNordsieckBDF` and KLU; the diagonal of ∂F/∂(du) is added to MTK's pattern, which covers ∂F/∂u only |
 | CasADi from Julia, YAML mesh | `saddle/saddle_from_yaml.jl`: the same as `saddle/saddle_casadi.jl`, with the mesh read from `saddle/data/saddle_gridsize<g>.yaml` (copied from SymbolicAWEModels.jl; g = 3, 4 and 5 only), run with the option `bench`, which keeps the rest lengths, tolerance and duration of the other saddle rows |
+| MTK array, YAML mesh | `saddle/saddle_from_yaml_mtk.jl`: the same files and options as `saddle/saddle_from_yaml.jl`, with the array version of MTK instead of CasADi, as `mtk/chain_mtk_array.jl`: two array equations whose right-hand side is a registered Julia kernel that walks the springs, its Jacobian from ForwardDiff per spring; Julia 1.14, in the `saddle` project |
 
 **The YAML mode.** Without `bench`, `saddle/saddle_from_yaml.jl` flies the model of
 SymbolicAWEModels.jl's `examples/saddle_form.jl`, with every value from the files in
 [saddle/data/](saddle/data/) (copies of its `data/saddle_form/`): the unit stiffness and damping
-divided by the current length of a spring, not its rest length; the air drag of the springs
+divided by the rest length of a spring, as SymbolicAWEModels.jl does since its PR #557 (before,
+it divided them by the current length); the air drag of the springs
 (`cd_tether`) and their mass (`rho_tether`), half on each end; and `world_frame_damping` as a
 damping per unit mass [1/s]. The tolerances (0.01) and `sample_freq` (20 Hz) come from
 `settings.yaml`. Like `next_step!` of SymbolicAWEModels.jl, which calls
 `step!(integrator, 1/sample_freq, true)`, the solver stops at every sample (`tstops` every
-1/`sample_freq`), so both take the same steps. At g = 4 (Julia 1.13, FBDF, one run, not pinned to
-a core):
+1/`sample_freq`). At g = 4 (FBDF, one run, not pinned to a core; SymbolicAWEModels.jl at
+1cdde456 and `saddle_from_yaml_mtk.jl` on Julia 1.14.0-rc1, `saddle_from_yaml.jl` on 1.13.5):
 
 | `prestretch` | | steps | node 5 at t = 5 s [m] | flight of 5 s |
 |---|---|---|---|---|
-| `false` (rest length 0.01 m) | SymbolicAWEModels.jl | 117, 3 rejected | [1.751229, 1.751229, 1.394759] | 2.06 ms |
-| | `saddle_from_yaml.jl` | 117, 3 rejected | [1.751228781, 1.751228781, 1.394758734] | 0.62 ms |
-| `true` (0.98 times the start length) | SymbolicAWEModels.jl | 100, 0 rejected | [1.728879, 1.728879, 2.325285] | 1.50 ms |
-| | `saddle_from_yaml.jl` | 100, 0 rejected | [1.728879116, 1.728879116, 2.325284634] | 0.40 ms |
+| `false` (rest length 0.01 m) | SymbolicAWEModels.jl | 992, 87 rejected | [1.666468, 1.666468, 1.388717] | 16.6 ms |
+| | `saddle_from_yaml.jl` | 929, 65 rejected | [1.666470737, 1.666470737, 1.388716334] | 7.2 ms |
+| | `saddle_from_yaml_mtk.jl` | 951, 65 rejected | [1.666468861, 1.666468861, 1.388724568] | 6.1 ms |
+| `true` (0.98 times the start length) | SymbolicAWEModels.jl | 100, 0 rejected | [1.72884, 1.72884, 2.32534] | 1.09 ms |
+| | `saddle_from_yaml.jl` | 100, 0 rejected | [1.728839664, 1.728839664, 2.32533965] | 0.34 ms |
+| | `saddle_from_yaml_mtk.jl` | 100, 0 rejected | [1.728839664, 1.728839664, 2.32533965] | 0.30 ms |
 
-At tolerance 1e-8, node 5 agrees with SymbolicAWEModels.jl to the six digits it prints, for both
-values of `prestretch`. SymbolicAWEModels.jl's time is the best of five flights, each of a
-freshly built model loaded from its cache; its first build takes 75 s.
+With the rest length of 0.01 m, the springs are stiff (2400 N/m), and so is the problem: the three
+take different steps, as the rounding of sums taken in a different order changes the step size
+control, but end within 8e-6 m of each other, well within the tolerance of 0.01. With
+`prestretch: true` they take the same steps. `saddle_from_yaml_mtk.jl` and `saddle_from_yaml.jl`
+agree to all nine digits there, and also with `bench` (g = 3 to 5, FBDF and Rodas5P).
+SymbolicAWEModels.jl's time is the best of five flights, each of a freshly built model loaded from
+its cache.
 
 MTK with the generated Jacobian is left out: at g = 10 it took 52 s for build and first solve
 (6.6 + 45.7 s), against 5.6 s without, for the same time per step.
@@ -792,6 +795,20 @@ With the default `SADDLE_REST=prestretch` (rest lengths 0.98 times the start len
   about 20 % with KLU. MTK's compile cost still grows with the mesh: it hit the 30 s
   `COMPILE_TIMEOUT` at g = 20, and was skipped at g = 40.
 
+**Against SymbolicAWEModels.jl.** With `prestretch: true`, the YAML mode of
+`saddle/saddle_from_yaml.jl` and SymbolicAWEModels.jl's `examples/saddle_form.jl` take the same
+100 steps to the same final positions, but the flight of 5 s is 2.7 to 4.3 times faster with
+CasADi from Julia (0.41 against 1.43 ms at g = 4), and a run takes 13 s in all, against 115 s for
+g = 3 to 5 in SymbolicAWEModels.jl with its model cache present (168 s without it).
+With its precompile workload on, which is off by default, these are 52 and 68 s. See
+[docs/saddle-yaml-vs-sam/](docs/saddle-yaml-vs-sam/README.md) and the script
+[saddle/sam_saddle_bench.jl](saddle/sam_saddle_bench.jl). Those runs used the spring law before PR #557.
+With it, and with empty caches (no model cache, no code cache, one process per grid size, Julia
+1.14), `saddle/saddle_from_yaml_mtk.jl` builds and flies the first time in 3.8 s against 50 to 55
+s, a whole process takes 8 s against 55 to 60 s, and the flight is 2.7 to 4.5 times faster (0.30
+against 1.09 ms at g = 4); see
+[the array version of MTK](docs/saddle-yaml-vs-sam/README.md#the-array-version-of-mtk).
+
 ### Caveats
 
 - **Three rounds for the main results, one for the rest.** The six variants of the plot ran in
@@ -848,6 +865,7 @@ ROUNDS=1 VARIANTS="casadi_jl_rodas5p casadi_jl_fbdf casadi_jl_rodas5p_block" bin
 ROUNDS=1 N="5 20 80 320" VARIANTS="mtk_rodas5p_block mtk_fbdf_block" bin/bench   # the MTK block-LU ones
 ROUNDS=1 N="5 20 80 320 640 1280" VARIANTS="mtk_fbdf_fd" bin/bench   # MTK without a generated Jacobian, KLU
 .venv/bin/python scripts/table.py   # output/results/table.md, plot.png and (saddle) saddle_plot.png
+.venv/bin/python scripts/work_precision.py run && .venv/bin/python scripts/work_precision.py plot   # see Work-precision
 ```
 
 A C compiler is needed for CasADi. The sweep writes one row per run to `output/results/results.csv` as it
@@ -896,19 +914,8 @@ julia --project=saddle saddle/saddle_kernel.jl 20 fbdf   # grid size 20; or fbdf
 julia --project=saddle saddle/saddle_mtk.jl 20 fbdf      # or rodas5p
 julia +1.13 --project=casadi_jl saddle/saddle_casadi.jl 20 fbdf   # or fbdf_schur, rodas5p, rodas5p_schur
 julia +1.13 --project=casadi_jl saddle/saddle_from_yaml.jl saddle/data/saddle_gridsize4.yaml fbdf   # the mesh and all parameters from the SymbolicAWEModels files in saddle/data (params of the mesh file, settings.yaml); stops at every 1/sample_freq, as SymbolicAWEModels; add bench for SADDLE_REST, TOL and 5 s without the stops, as bin/bench.py does
-```
-
-The multithreaded variants are not in the sweep; the
-[measurements](#multithreading) were run by hand:
-
-```bash
-julia --project=julia_kernel_threaded -e 'using Pkg; Pkg.instantiate()'
-THREADED_RHS=0 taskset -c 2 julia -t 1 --project=julia_kernel_threaded \
-    julia_kernel_threaded/chain_julia_kernel_threaded.jl 1280 fbdf_block         # serial
-THREADED_RHS=1 taskset -c 2,4,6,8 julia -t 4 --project=julia_kernel_threaded \
-    julia_kernel_threaded/chain_julia_kernel_threaded.jl 1280 fbdf_block         # 4 threads, right-hand side
-THREADED_RHS=1 taskset -c 2,4,6,8 julia -t 4 --project=julia_kernel_threaded \
-    julia_kernel_threaded/chain_julia_kernel_threaded.jl 1280 fbdf_pblock        # and the block LU
+julia --project=saddle saddle/saddle_from_yaml_mtk.jl saddle/data/saddle_gridsize4.yaml fbdf   # the same with the array version of MTK instead of CasADi; the same arguments
+bin/bench_vs_sam   # saddle_from_yaml_mtk.jl against SymbolicAWEModels.jl (../SymbolicAWEModels, or SAM=<checkout>) with empty caches, g = 3 to 5, 3 rounds; see bin/bench_vs_sam --help
 ```
 
 ## Layout
@@ -918,13 +925,12 @@ PLAN.md                          the plan this repo followed
 mtk/chain_mtk.jl                 the MTK chain (Project.toml and Manifest-v1.14.toml.default pin the versions)
 casadi_jl/chain_julia_casadi.jl  the chain with CasADi's native Julia bindings (Julia 1.13)
 julia_kernel/chain_julia_kernel.jl  the PR's Julia kernel with OrdinaryDiffEq's solvers
-julia_kernel_threaded/chain_julia_kernel_threaded.jl  the same, with a multithreaded right-hand side and block LU
 saddle/                          a 2D example: the saddle form of SymbolicAWEModels.jl (see Saddle form)
 common/block_factors.jl          the block LU: the factorization and the solves
 common/block_lu.jl               the block LU as a LinearSolve algorithm, used by the three scripts
-common/parallel_block_lu.jl      the multithreaded (partitioned) block LU, for LinearSolve; needs Polyester
 vendor/symawe-casadi/            files from the PR, with one change (see vendor/README.md)
 bin/bench, bin/bench.py          the sweep: interleaved runs, one subprocess each
+bin/bench_vs_sam                 saddle_from_yaml_mtk.jl against SymbolicAWEModels.jl, empty caches
 scripts/table.py                 results.csv to table and plot (only the variants in the CSV)
 docs/                            the plot, tables and results.csv of the sweeps reported above
 output/                          sweep output (not in git): results/ and older runs in results.old-*/

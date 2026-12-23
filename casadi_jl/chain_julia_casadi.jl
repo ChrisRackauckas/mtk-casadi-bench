@@ -23,7 +23,7 @@ include(joinpath(@__DIR__, "..", "common", "block_lu.jl"))
 
 const REST, STIFFNESS, DAMPING, MASS = 1.0, 1e4, 50.0, 0.1
 const GRAVITY = -9.81
-const DURATION, REPEATS = 5.0, 20
+const DURATION, REPEATS = 5.0, parse(Int, get(ENV, "REPEATS", "20"))
 const TOLERANCE = parse(Float64, get(ENV, "TOL", "1e-6"))
 
 # The state is (x, y, z, vx, vy, vz), each a block of n entries for points 1..n. Point 0 is the
@@ -200,6 +200,11 @@ println("build ", round(build_seconds; digits = 2), " s, first solve ", round(fi
 flush(stdout)
 steps, rejected = sol.stats.naccept, sol.stats.nreject
 tip = [sol.u[end][c * n] for c in 1:3]
+if haskey(ENV, "STATE_FILE")  # the positions of all masses at t = 5 s, one line each (work precision)
+    open(ENV["STATE_FILE"], "w") do io
+        foreach(k -> println(io, join((sol.u[end][(c - 1) * n + k] for c in 1:3), " ")), 1:n)
+    end
+end
 seconds = minimum(@elapsed(fly()) for _ in 1:REPEATS)
 
 println("$n masses ($solver_name): $steps steps, $rejected rejected")

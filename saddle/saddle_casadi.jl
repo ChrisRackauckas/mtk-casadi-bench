@@ -29,13 +29,12 @@ import CasADiNative as ca
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqBDF, LinearSolve, KLU, SparseArrays, Libdl
 include(joinpath(@__DIR__, "mesh.jl"))
 include(joinpath(@__DIR__, "schur_klu.jl"))
+include(joinpath(@__DIR__, "jacobian_plan.jl"))
 
 """The kernel and its Jacobian: the pull of one spring on its first node, as a force (the second
 node gets minus it), from pos_a, pos_b, vel_a, vel_b; and its 3 × 12 Jacobian in those inputs.
 The stiffness [N/m], damping [Ns/m] and rest length [m] are the constants given, or with
-`per_spring` three more (scalar) inputs. With `current_length`, the tension is scaled by rest / len:
-the unit stiffness and damping (stiffness × rest, damping × rest) are divided by the current length
-instead of the rest length, as in SymbolicAWEModels.jl.
+`per_spring` three more (scalar) inputs.
 
 With `drag`, a named tuple (rho0 [kg/m³], height_gnd [m], cd, diameter [m]), the segment's air drag
 of SymbolicAWEModels.jl is added, without wind: the apparent wind is minus the mean velocity of
@@ -43,8 +42,7 @@ its ends, its part normal to the segment is the direction, and half of
 0.5 rho cd |va| len diameter acts on each end, with rho = rho0 exp(-(max(z, 0) + height_gnd) / 8550)
 at the height z of the middle of the segment. The kernel then gives the forces on both ends,
 pull + half drag and -pull + half drag, and their 6 × 12 Jacobian."""
-function spring_kernel(stiffness, damping, rest; per_spring = false, current_length = false,
-                       drag = nothing)
+function spring_kernel(stiffness, damping, rest; per_spring = false, drag = nothing)
     pos_a, pos_b, vel_a, vel_b = (ca.SX.sym(name, 3) for name in ("pos_a", "pos_b", "vel_a", "vel_b"))
     if per_spring
         stiffness, damping, rest = ca.SX.sym("stiffness"), ca.SX.sym("damping"), ca.SX.sym("rest")
@@ -53,7 +51,6 @@ function spring_kernel(stiffness, damping, rest; per_spring = false, current_len
     len = ca.norm_2(delta)
     unit = delta / len
     tension = stiffness * (len - rest) + damping * ca.dot(vel_b - vel_a, unit)
-    current_length && (tension *= rest / len)
     pull = tension * unit
     if drag !== nothing
         height = ca.fmax((pos_a[3] + pos_b[3]) / 2, 0.0)
@@ -73,11 +70,10 @@ end
 """The right-hand side as an MX vector of the MX state `x`, and the spring Jacobians of all
 springs as a dense 3 × 12s MX matrix (column-major: spring k's block is columns 12k - 11 to 12k).
 `masses` are those of the free nodes [kg], `gravity` the acceleration of gravity [m/s², in -z];
-the springs' stiffness, damping and rest length are those of the mesh; `current_length` as in
-`spring_kernel`, and so `drag`, which makes the spring Jacobians 6 × 12s. `damping` is the
+the springs' stiffness, damping and rest length are those of the mesh; `drag` as in
+`spring_kernel`, which makes the spring Jacobians 6 × 12s. `damping` is the
 world-frame damping of each free node [Ns/m]."""
-function saddle_functions(x, saddle, m::Mesh, masses, gravity; current_length = false,
-                          drag = nothing, damping = fill(saddle.drag, length(masses)))
+function saddle_functions(x, saddle, m::Mesh, masses, gravity; drag = nothing, damping = fill(saddle.drag, length(masses)))
     nfree, nsprings = count(>(0), m.free), length(m.springs)
     fixed = findall(==(0), m.free)
     # the columns of all nodes' positions: the free nodes' from the state, then the fixed ones'
@@ -94,7 +90,7 @@ function saddle_functions(x, saddle, m::Mesh, masses, gravity; current_length = 
     # the same parameters for all springs (SADDLE_REST=example): constants in the kernel
     uniform = allequal(m.stiffness) && allequal(m.damping) && allequal(m.rest)
     spring, spring_jacobian = spring_kernel(first(m.stiffness), first(m.damping), first(m.rest);
-                                            per_spring = !uniform, current_length, drag)
+                                            per_spring = !uniform, drag)
     if !uniform
         inputs = (inputs..., (ca.MX(ca.DM(collect(v)')) for v in (m.stiffness, m.damping, m.rest))...)
     end
@@ -119,43 +115,6 @@ function saddle_functions(x, saddle, m::Mesh, masses, gravity; current_length = 
     end
     rhs = vcat(x[3nfree+1:6nfree], ca.vec(acc))
     return rhs, ca.map(spring_jacobian, nsprings)(inputs...)
-end
-
-"""State index of component c (1 to 3) of node i's position (offset 0) or velocity (offset
-3nfree); 0 for a fixed node."""
-index(m, i, c, offset) = m.free[i] == 0 ? 0 : offset + 3m.free[i] - 3 + c
-
-"""The Jacobian's sparse pattern (with its diagonal, so that the solvers' W = M/(γh) - J shares
-it), the places of the kinematic block d(pos)/d(vel) = I and of the diagonal of the velocity
-block (the world-frame damping) in it, with the damping over the mass of each velocity row, and
-for every entry of the spring Jacobians (in their column-major order) its place in the pattern
-and its factor: the sign over the mass of the node of its row (0: a fixed node). With
-`two_sided`, the spring Jacobians are 6 × 12, rows 1 to 3 for the first node and 4 to 6 for the
-second, each entry with one place (the second place is 0)."""
-function jacobian_plan(m::Mesh, saddle, masses; two_sided = false,
-                       damping = fill(saddle.drag, length(masses)))
-    nfree = count(>(0), m.free)
-    # input j (1 to 12) of spring k = (a, b): (pos_a, pos_b, vel_a, vel_b)
-    column((a, b), j) = index(m, isodd(cld(j, 3)) ? a : b, mod1(j, 3), j > 6 ? 3nfree : 0)
-    pairs = two_sided ?
-        [((index(m, ends[cld(r, 3)], mod1(r, 3), 3nfree), column(ends, j), 1.0), (0, 0, 0.0))
-         for ends in m.springs for j in 1:12 for r in 1:6] :
-        [((index(m, ends[1], i, 3nfree), column(ends, j), 1.0),
-          (index(m, ends[2], i, 3nfree), column(ends, j), -1.0))
-         for ends in m.springs for j in 1:12 for i in 1:3]
-    entries = [pair[side] for pair in pairs for side in 1:2]
-    used = [e for e in entries if e[1] > 0 && e[2] > 0]
-    pattern = sparse([1:6nfree; 1:3nfree; first.(used)],
-                     [1:6nfree; 3nfree+1:6nfree; getindex.(used, 2)], 0.0)
-    slot(row, col) = pattern.colptr[col] - 1 +
-                     searchsortedfirst(view(rowvals(pattern), nzrange(pattern, col)), row)
-    places = [row > 0 && col > 0 ? slot(row, col) : 0 for (row, col, _) in entries]
-    mass(row) = masses[cld(row - 3nfree, 3)]  # of the node of velocity row `row`
-    factors = [row > 0 && col > 0 ? sign / mass(row) : 0.0 for (row, col, sign) in entries]
-    velocities = 3nfree+1:6nfree
-    return pattern, slot.(1:3nfree, velocities), slot.(velocities, velocities),
-           [damping[cld(row - 3nfree, 3)] for row in velocities] ./ mass.(velocities),
-           reshape(places, 2, :), reshape(factors, 2, :)
 end
 
 """A compiled CasADi function with one input and one output, called through its C entry point."""
@@ -238,20 +197,18 @@ end
 """The ODE problem of mesh `m`: the right-hand side and the spring Jacobians compiled to C, the
 Jacobian's pattern planned once, and the free nodes at rest at their start positions. `masses`
 are those of the free nodes [kg], in their order, `gravity` [m/s²] pulls in -z, and the flight
-lasts `duration` [s]. The springs' rest lengths, stiffness and damping are those of the mesh;
-with `current_length` the unit stiffness and damping are divided by the current length instead of
-the rest length (see `spring_kernel`). `drag` adds the air drag of the springs (see `spring_kernel`). The world-frame damping of the
+lasts `duration` [s]. The springs' rest lengths, stiffness and damping are those of the mesh.
+`drag` adds the air drag of the springs (see `spring_kernel`). The world-frame damping of the
 free nodes is saddle.drag [Ns/m], or with `damping_per_mass` saddle.drag [1/s] times each node's
 mass, as in SymbolicAWEModels.jl. Shared with saddle/saddle_from_yaml.jl."""
 function casadi_problem(saddle, m::Mesh; masses = fill(saddle.mass, count(>(0), m.free)),
-                        gravity = 0.0, duration = DURATION, current_length = false,
-                        drag = nothing, damping_per_mass = false)
+                        gravity = 0.0, duration = DURATION, drag = nothing,
+                        damping_per_mass = false)
     nfree = count(>(0), m.free)
     length(masses) == nfree || throw(ArgumentError("need one mass for each of the $nfree free nodes"))
     x = ca.MX.sym("x", 6nfree)
     damping = damping_per_mass ? saddle.drag .* masses : fill(saddle.drag, nfree)
-    rhs, spring_jacobians = saddle_functions(x, saddle, m, masses, gravity; current_length, drag,
-                                             damping)
+    rhs, spring_jacobians = saddle_functions(x, saddle, m, masses, gravity; drag, damping)
     rhs_c, spring_jacobians_c = compile_functions(
         [ca.Function("rhs", [x], [rhs]), ca.Function("spring_jacobians", [x], [spring_jacobians])],
         mktempdir())

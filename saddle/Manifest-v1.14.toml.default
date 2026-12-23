@@ -3,7 +3,7 @@
 environment_id = "22adbaef-45b0-4231-a1dd-4b5447c473b4"  # generated
 julia_version = "1.14.0-rc1"
 manifest_format = "2.2"
-project_hash = "feb504a66630a96b8b4515a81a795e4baf8988ce"
+project_hash = "f92265777db980654bd052f26b4721eb2a043a29"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -1103,6 +1103,16 @@ version = "1.11.0"
     [deps.LazyArtifacts.julia]
     edition = "1.13"
 
+[[deps.LazyJLLWrappers]]
+deps = ["Artifacts", "Libdl", "Pkg", "Preferences", "TOML"]
+git-tree-sha1 = "4753919f2a12d14862eab9e4e4cfa2ed08af48d3"
+registries = "General"
+uuid = "21706172-204c-4d4f-5420-656854206f44"
+version = "1.2.7"
+
+    [deps.LazyJLLWrappers.julia]
+    edition = "1.13"
+
 [[deps.LibCURL]]
 deps = ["LibCURL_jll", "MozillaCACerts_jll"]
 uuid = "b27032c2-a3e7-50c8-80cd-2d36dbcbfd21"
@@ -1149,6 +1159,16 @@ version = "1.11.0"
 
     [deps.Libdl.julia]
     edition = "1.14"
+
+[[deps.Libiconv_jll]]
+deps = ["Artifacts", "LazyJLLWrappers", "Libdl"]
+git-tree-sha1 = "a31ee5d986bf94461853b5b06edffa2b3c1ac9a3"
+registries = "General"
+uuid = "94ce4f54-9a6c-5748-9c1c-f9c7231a4531"
+version = "1.18.2"
+
+    [deps.Libiconv_jll.julia]
+    edition = "1.13"
 
 [[deps.LineSearch]]
 deps = ["ADTypes", "CommonSolve", "ConcreteStructs", "FastClosures", "LinearAlgebra", "MaybeInplace", "PrecompileTools", "ReactantCore", "SciMLBase", "SciMLJacobianOperators", "StaticArraysCore"]
@@ -2415,6 +2435,16 @@ weakdeps = ["SparseArrays"]
     [deps.Statistics.julia]
     edition = "1.13"
 
+[[deps.StringEncodings]]
+deps = ["Libiconv_jll"]
+git-tree-sha1 = "b765e46ba27ecf6b44faf70df40c57aa3a547dcb"
+registries = "General"
+uuid = "69024149-9ee7-55f6-a4c4-859efe599b68"
+version = "0.3.7"
+
+    [deps.StringEncodings.julia]
+    edition = "1.13"
+
 [[deps.StringManipulation]]
 deps = ["PrecompileTools", "StyledStrings"]
 git-tree-sha1 = "9e3a02d73a8f0a9be04e677dbef758aab40f8bea"
@@ -2641,6 +2671,16 @@ uuid = "d30d5f5c-d141-4870-aa07-aabb0f5fe7d5"
 version = "0.1.1"
 
     [deps.WeakCacheSets.julia]
+    edition = "1.13"
+
+[[deps.YAML]]
+deps = ["Base64", "Dates", "Printf", "StringEncodings"]
+git-tree-sha1 = "8dbf6e221a110f5943d39b39d4aa0d0e0d169bdd"
+registries = "General"
+uuid = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
+version = "0.4.18"
+
+    [deps.YAML.julia]
     edition = "1.13"
 
 [[deps.Zlib_jll]]
